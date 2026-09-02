@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment / secrets - NEVER commit
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+logs/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Keys / certificates
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+
+# npm
+.npmrc
+npm-debug.log*
+
+# Microsoft auth token cache stored by bedrock-protocol
+.minecraft/
+cache/
