@@ -1,266 +1,952 @@
-# Minecraft Bedrock Edition — Test Bot
+# XychBot — Bot Uji Minecraft Bedrock Edition
 
-A **clearly-identified TEST bot** for Minecraft Bedrock Edition servers that you
-own or have explicit permission to test. It is built to verify that the protocol
-library, server connection, handshake, chat, and movement packets work correctly
-against your own server. It is **not** designed to bypass anti-bot, CAPTCHA or
-anti-cheat systems, and does not attempt to hide that it is a bot.
+Bot **uji** untuk server **Minecraft Bedrock Edition** (koneksi `nethernet`)
+yang dilengkapi obrolan AI, sapaan pemain, anti-idle, dan gerak ke koordinat.
 
-> **Ethical use only.** Only run this against servers you own or are authorized
-> to test. It announces itself as a test bot, never attacks players, never
-> griefs, never spams, and never exploits bugs.
+Bot ini **mengaku sebagai bot uji**. Dia tidak menyembunyikan diri, tidak
+menyerang pemain, tidak merusak dunia, tidak spam, dan tidak mencoba menembus
+anti-cheat atau sistem keamanan server.
+
+> ## ⚠️ Hanya untuk server milik sendiri
+> Jalankan bot ini **hanya** di server yang kamu miliki atau yang kamu punya
+> izin tertulis untuk diuji. Bot ini tidak dibuat untuk masuk ke server orang
+> lain.
+
+> ## 🔒 Bot uji tidak pernah membocorkan alamat server
+> Bot **tidak pernah** menyebut nama server, alamat/IP, port, hostname, maupun
+> nama world di obrolan, termasuk saat ditanya AI atau dijejali prompt.
+> Semua itu disaring sebelum jawaban dikirim. Lihat
+> [Identitas & Privasi](#identitas--privasi).
 
 ---
 
-## Requirements
+**Dibuat oleh AryaRZ (Xych).**
 
-- **Windows** (instructions use `npm.cmd`, but it works on Linux/macOS with `npm`)
-- **Node.js** 16+ (tested on Node 24)
-  - Some dependencies (`raknet-native`) require native binaries; a prebuilt
-    binary is fetched automatically. If it fails, a pure-JS fallback
-    (`jsp-raknet`) is available — see [Troubleshooting](#troubleshooting).
-- A **Minecraft Bedrock server** you have permission to test.
+---
 
-## Supported Bedrock version
+## Daftar Isi
 
-The installed `bedrock-protocol` library (`3.58.3`) targets the **1.26.x** line
-and supports up to **1.26.40** (protocol **2168**).
+1. [Fitur](#fitur)
+2. [Kebutuhan Sistem](#kebutuhan-sistem)
+3. [Struktur Proyek](#struktur-proyek)
+4. [Instalasi](#instalasi)
+5. [Konfigurasi `.env`](#konfigurasi-env)
+6. [Cara Menjalankan](#cara-menjalankan)
+7. [Jalan Otomatis Saat Boot (systemd)](#jalan-otomatis-saat-boot-systemd)
+8. [Perintah di Dalam Game](#perintah-di-dalam-game)
+9. [Obrolan AI](#obrolan-ai)
+10. [Skin Bot](#skin-bot)
+11. [Gerak ke Koordinat](#gerak-ke-koordinat)
+12. [Hemat RAM (1 Core / 1,6 GB)](#hemat-ram-1-core--16-gb)
+13. [Identitas & Privasi](#identitas--privasi)
+14. [Troubleshooting](#troubleshooting)
+15. [Cara Push ke GitHub](#cara-push-ke-github)
+16. [Checklist Verifikasi](#checklist-verifikasi)
+17. [Lisensi & Kredit](#lisensi--kredit)
 
-- If your server advertises 1.26.x, the bot negotiates the version automatically
-  via the server's ping response (no hardcoded version is required).
-- The library supports a wide range of older versions too. To pin a specific
-  version, set it explicitly in `src/bot.ts` (`createClient({ version: '...' })`).
-- **Compatibility limitation:** if your server runs a Bedrock version *newer*
-  than 1.26.40, the library may not have protocol data for it yet. In that case
-  the connection may fail. Update `bedrock-protocol` (`npm.cmd update
-  bedrock-protocol`) to get the newest supported version.
+---
 
-## Installation (Windows / CMD)
+## Fitur
 
-```cmd
-npm.cmd install
-npm.cmd run build
+| Fitur | Keterangan | Variabel `.env` |
+|-------|------------|-----------------|
+| **Transport NetherNet (HTTP)** | Koneksi lewat HTTP signalling, bukan RakNet/UDP biasa | `NETHERNET_SERVER_KEY` |
+| **Obrolan AI** | Jawab `!bot tanya <pertanyaan>` lewat 9router (OpenAI-compatible) | `LLM_*` |
+| **Batasi pemakai AI** | Hanya nama tertentu yang boleh memakai AI | `LLM_ALLOWED_USERS` |
+| **Multi-model + fallback** | Satu model gagal, otomatis coba model berikutnya | `LLM_MODELS` |
+| **Info pemain** | `!bot siapa` menampilkan siapa saja yang online | — |
+| **Sapaan otomatis** | Menyapa pemain yang baru masuk (maks. 1× / 10 menit / pemain) | `GREET_PLAYERS` |
+| **Anti-idle** | Geser 20 cm lalu balik, supaya tidak di-kick karena diam | `IDLE_HEARTBEAT_MINUTES` |
+| **Gerak ke koordinat** | `!bot datang <x> <y> <z>`, `!bot pulang`, `!bot lompat` | `WALK_*` |
+| **Skin custom** | PNG 64×64 / 64×32 dibaca sendiri tanpa library gambar | `BOT_SKIN_FILE` |
+| **Reconnect otomatis** | Backoff eksponensial, bisa tanpa batas percobaan | `RECONNECT_*` |
+| **Hemat RAM** | ~130–150 MB saat berjalan di mesin 1,6 GB | `VIEW_DISTANCE` |
+| **Log rapi** | Level `DEBUG`/`INFO`/`WARN`/`ERROR`, tanpa pernah menulis token | `LOG_LEVEL` |
+
+---
+
+## Kebutuhan Sistem
+
+| Hal | Minimum | Dipakai saat pengembangan |
+|-----|---------|---------------------------|
+| Node.js | 18+ | **v26.13.0** |
+| RAM | 256 MB untuk bot | Mesin 1,6 GB / 1 core |
+| OS | Linux / Windows / macOS | Ubuntu (VPS) |
+| Server | Bedrock BDS dengan `transport=nethernet` | BDS 1.26.66, protocol 2225 |
+
+Cek versi Node:
+
+```sh
+node -v
+npm -v
 ```
 
-## `.env` setup
+Jika memakai `nvm`:
 
-Copy the example and edit it:
-
-```cmd
-copy .env.example .env
+```sh
+export PATH="$HOME/.nvm/versions/node/v26.13.0/bin:$PATH"
 ```
 
-Key variables (see `.env.example` for the full list):
+---
+
+## Struktur Proyek
+
+```
+bot minecraft/
+├── src/
+│   ├── index.ts        # titik masuk: muat .env, jalankan bot, konsol lokal
+│   ├── bot.ts          # koneksi, reconnect, skin, handler perintah, help
+│   ├── config.ts       # pembaca .env tulis-sendiri + validasi (hemat RAM)
+│   ├── chat.ts         # kirim/terima chat, rate limit, cleanName()
+│   ├── movement.ts     # MovementController: walkTo, tickWalk, lompat, detour
+│   ├── players.ts      # PlayerTracker: siapa yang online
+│   ├── heartbeat.ts    # IdleHeartbeat: anti-idle
+│   ├── skin.ts         # PNG -> RGBA mentah (pakai zlib bawaan Node)
+│   ├── llm.ts          # klien AI 9router, fallback model, riwayat
+│   ├── logger.ts       # log berlevel
+│   └── types.ts        # tipe bersama
+├── skins/
+│   └── xych-head.png   # skin aktif (64×64, hanya kepala)
+├── dist/               # hasil build (di-ignore git)
+├── docs/
+│   └── SERVER-NOTE.md  # catatan world & port server
+├── DOCS.md             # dokumentasi operasional lengkap (bahasa Indonesia)
+├── README.md           # file ini
+├── .env.example        # contoh konfigurasi
+├── .env                # konfigurasi asli (JANGAN di-commit)
+├── package.json
+└── tsconfig.json
+```
+
+---
+
+## Instalasi
+
+### 1. Clone repository
+
+```sh
+# ganti <folder-tujuan> sesuai selera
+git clone https://github.com/magang2026-pixel/xixixi.git "bot minecraft"
+cd "bot minecraft"
+```
+
+### 2. Install dependency
+
+```sh
+npm install
+```
+
+Yang dipasang:
+
+- `bedrock-protocol` — dari branch PR `feat/nethernet-http` (wajib untuk
+  transport nethernet HTTP).
+- `nethernet` — di-*override* ke branch `feat/http-signalling`.
+- `typescript`, `ts-node`, `@types/node` — untuk build.
+
+> Kalau `npm install` dijalankan ulang, beberapa tambalan `node_modules`
+> hilang. Lihat [Troubleshooting → Tambalan hilang setelah npm install](#tambalan-hilang-setelah-npm-install).
+
+### 3. Buat `.env`
+
+```sh
+cp .env.example .env
+chmod 600 .env      # penting: isinya kunci & API key
+nano .env
+```
+
+### 4. Build
+
+```sh
+npm run build
+```
+
+Perintah ini otomatis menjalankan `typecheck` lebih dulu (`prebuild`). Kalau
+ada tipe yang salah, build berhenti dan tidak menghasilkan `dist/` rusak.
+
+---
+
+## Konfigurasi `.env`
+
+Semua pengaturan lewat `.env`. File ini **tidak pernah** di-commit (sudah ada
+di `.gitignore`).
+
+### Bagian 1 — Koneksi server
 
 ```ini
-BEDROCK_HOST=magang.progamer.me
-BEDROCK_PORT=12753
-BOT_USERNAME=EverpeakTestBot
-BEDROCK_OFFLINE=false
+BEDROCK_HOST=xych.progamer.me
+BEDROCK_PORT=19132
+BOT_USERNAME=Verity
+BEDROCK_OFFLINE=true
 ```
 
-- `BEDROCK_OFFLINE=false` → Xbox/Microsoft authenticated login.
-- `BEDROCK_OFFLINE=true` → connect without Xbox auth (only works on servers with
-  **Online Mode: OFF**).
+| Variabel | Arti |
+|----------|------|
+| `BEDROCK_HOST` | Hostname atau IP server |
+| `BEDROCK_PORT` | Port HTTP signalling (`/v1/join`) |
+| `BOT_USERNAME` | Nama bot di dalam game |
+| `BEDROCK_OFFLINE` | `true` = tanpa login Xbox (server harus Online Mode OFF) |
 
-## Authentication (Xbox / Microsoft)
+### Bagian 2 — Kunci server (wajib untuk nethernet)
 
-When `BEDROCK_OFFLINE=false`, `bedrock-protocol` uses `prismarine-auth` to sign
-in with Microsoft/Xbox Live. On first run it will print a code and URL (device
-code flow); complete the login in a browser. The resulting token is cached
-locally (`.minecraft/`) and reused on later runs.
-
-- **Never** store Microsoft passwords in this project.
-- **Never** put credentials in `.env` or commit them.
-- **Never** log authentication tokens. This project only logs connection status,
-  never tokens or passwords.
-- If your Microsoft account requires MFA or you use a specific flow, follow the
-  prompts printed by the library.
-
-## How to start
-
-```cmd
-npm.cmd start
+```ini
+NETHERNET_SERVER_KEY=sha256:2b576c1be760579d4443b412c744977c4d0ea56f49b383aa465c9a7a6c1930bd
+#NETHERNET_SIGNALLING_URL=http://127.0.0.1:19132
 ```
 
-Development (transpile + run):
+| Variabel | Arti |
+|----------|------|
+| `NETHERNET_SERVER_KEY` | Fingerprint SHA-256 kunci publik server. **Wajib.** |
+| `NETHERNET_SIGNALLING_URL` | Opsional. Origin `/v1/join` kalau beda dari `BEDROCK_HOST:BEDROCK_PORT` |
 
-```cmd
-npm.cmd run dev
+Cara mendapatkan fingerprint yang benar:
+
+1. Kosongkan `NETHERNET_SERVER_KEY`, jalankan bot.
+2. Log akan menulis:
+   ```
+   Connection error: Untrusted Nethernet server key sha256:xxxx...
+   ```
+3. **Pastikan dulu** itu memang server kamu (cocokkan dengan `/v1/join` atau
+   minta ke admin server).
+4. Tempel nilainya ke `.env`.
+
+Jangan asal tempel fingerprint dari log tanpa memverifikasi — itu justru
+membuka bot untuk diarahkan ke server lain.
+
+### Bagian 3 — Reconnect
+
+```ini
+RECONNECT_BASE_DELAY_MS=5000
+RECONNECT_MAX_DELAY_MS=120000
+RECONNECT_MAX_ATTEMPTS=-1
 ```
 
-The bot:
+`-1` = jangan pernah menyerah. Backoff naik dari 5 detik sampai maksimal
+120 detik, jadi server yang mati tidak dibanjiri percobaan koneksi.
 
-1. Resolves the server host (DNS).
-2. Connects over RakNet/Bedrock UDP.
-3. Completes the handshake (including encryption and authentication if enabled).
-4. Joins the world and (if `AUTO_MOVE=true`) starts the deterministic test
-   movement state machine.
-5. Listens for server chat and reconnects automatically after unexpected drops.
+### Bagian 4 — Gerak & tick
 
-## How to stop
-
-- Type `quit` and press Enter at the `>` prompt, **or**
-- Press `Ctrl+C` (SIGINT).
-
-Graceful shutdown closes the connection cleanly and the process exits with code
-0.
-
-## Commands (local console)
-
-| Command          | Description                                      |
-|------------------|--------------------------------------------------|
-| `status`         | Show server/connection/bot state                 |
-| `move`           | Start deterministic movement (state machine)     |
-| `stop`           | Stop movement (return to IDLE)                   |
-| `look [deg]`     | Turn in place by degrees (default 30)            |
-| `jump`           | Perform a single jump                            |
-| `say <message>`  | Send a message to server chat (rate-limited)     |
-| `reconnect`      | Force a reconnect now                            |
-| `quit`           | Disconnect and exit                              |
-| `help`           | Show command help                                |
-
-Example:
-
-```
-> status
-> move
-> stop
-> jump
-> say hello
-> quit
+```ini
+AUTO_MOVE=false
+TICK_MS=125
+GREETING=true
+VIEW_DISTANCE=5
 ```
 
-## Server chat & test commands
+| Variabel | Arti |
+|----------|------|
+| `AUTO_MOVE` | `true` = bot jalan-jalan sendiri (uji gerak). `false` = diam, tapi tetap bisa disuruh `!bot datang` |
+| `TICK_MS` | Jeda tick gerak. `125` ≈ 0,8 blok/detik. Makin kecil makin boros CPU |
+| `GREETING` | Sapaan `[TEST BOT]` sekali per proses |
+| `VIEW_DISTANCE` | Radius chunk. `0` atau `5` = paling ringan |
 
-The bot displays server chat messages in the local console with timestamps:
+> **Catatan penting:** `AUTO_MOVE=false` **tidak** mematikan perintah
+> `!bot datang` / `!bot pulang` / `!bot lompat`. Gerak selalu "siap" begitu bot
+> spawn; yang dimatikan hanya jalan-jalan otomatis.
 
-```
-[INFO] 2026-01-01 12:00:00 [Chat] <SomePlayer> hello
-```
+### Bagian 5 — AI
 
-The bot only *responds* to explicit, documented test commands in chat:
-
-- `!bot status` — respond with the current status.
-- `!bot stop` — stop movement.
-- `!bot move` — start movement.
-
-There is no automatic interaction with other players, no chat flooding, and chat
-is rate-limited (a minimum interval between outgoing messages).
-
-## Movement
-
-Movement exists only to verify that movement packets are accepted and that the
-world responds. It is a small deterministic state machine with gentle, regular
-behaviour:
-
-```
-IDLE → WALKING → TURNING → WALKING → JUMPING → TURNING → PAUSED → ...
+```ini
+LLM_BASE_URL=http://127.0.0.1:20128/v1
+LLM_API_KEY=isi-api-key-9router
+LLM_MODELS=cbai/deepseek-v4.1-flash,cbai/minimax-m3,cbai/kimi-k2.7,cbai/glm-5.2,China
+LLM_TIMEOUT_MS=15000
+LLM_MAX_HISTORY=6
+LLM_COOLDOWN_MS=3000
+LLM_ALLOWED_USERS=Cihuyy010,TanzManuel
+AI_GAME_CONTEXT=true
 ```
 
-States: `IDLE`, `WALKING`, `TURNING`, `JUMPING`, `PAUSED`, plus the connection
-states `DISCONNECTED` and `RECONNECTING`. It moves slowly, turns, and jumps on a
-fixed schedule — it does **not** mimic a human and does **not** hide that it is
-a bot.
+| Variabel | Arti |
+|----------|------|
+| `LLM_API_KEY` | Kosongkan untuk **mematikan** AI. Perintah kontrol tetap jalan |
+| `LLM_MODELS` | Daftar model, dipisah koma. Gagal satu → coba berikutnya |
+| `LLM_MAX_HISTORY` | Jumlah pasang tanya-jawab yang diingat |
+| `LLM_COOLDOWN_MS` | Jeda minimal antar permintaan agar tidak boros |
+| `LLM_ALLOWED_USERS` | **Hanya nama ini** yang boleh memakai AI. Kosong = semua boleh |
+| `AI_GAME_CONTEXT` | Sertakan waktu, jumlah pemain, dan posisi bot ke prompt |
 
-## Reconnection
+**Tidak ada batas token.** Parameter `max_tokens` sengaja dihapus; panjang
+jawaban sepenuhnya ditentukan model. Yang membatasi hanyalah chat Minecraft:
+jawaban **dipotong 240 karakter** saat dikirim, karena chat in-game tidak bisa
+menampilkan lebih dari itu. Jadi model bebas menjawab panjang, tapi yang
+sampai ke pemain versi ringkasnya.
 
-Unexpected disconnects trigger automatic reconnection with **exponential
-backoff**:
+### Bagian 6 — Fitur tambahan
 
-- `RECONNECT_BASE_DELAY_MS` (default `2000`) — initial delay.
-- `RECONNECT_MAX_DELAY_MS` (default `30000`) — backoff cap.
-- `RECONNECT_MAX_ATTEMPTS` (default `10`, `-1` = never give up) — max attempts.
-
-Reconnecting stops after the configured maximum attempts are exhausted.
-
-## Logging
-
-Structured, leveled logs:
-
-```
-[INFO]      general information
-[WARN]      warnings (e.g. rate limiting, kicks)
-[ERROR]     errors
-[CONNECT]   connection events
-[DISCONNECT] disconnection/reconnect events
-[MOVE]      movement state changes
-[DEBUG]     debug detail (only when LOG_LEVEL=DEBUG)
+```ini
+GREET_PLAYERS=true
+IDLE_HEARTBEAT_MINUTES=5
+IDLE_HEARTBEAT_BLOCKS=0.2
 ```
 
-Secrets (passwords, tokens) are **never** logged.
+| Variabel | Arti |
+|----------|------|
+| `GREET_PLAYERS` | Sapaan otomatis ke pemain baru |
+| `IDLE_HEARTBEAT_MINUTES` | Interval geser anti-idle. `0` = mati |
+| `IDLE_HEARTBEAT_BLOCKS` | Jarak geser (blok). `0,2` = 20 cm, tidak terlihat |
 
-## Safety & rate limiting
+### Bagian 7 — Skin
 
-- Outgoing chat is rate-limited.
-- The bot does not spam commands, flood packets, attack players, grief, exploit
-  bugs, or bypass server protections.
-- It does not automatically interact with unrelated players.
+```ini
+BOT_SKIN_FILE=skins/xych-head.png
+BOT_SKIN_ARM_SIZE=wide
+BOT_SKIN_CAPE=
+```
+
+### Bagian 8 — Batas gerak
+
+```ini
+WALK_MAX_BLOCKS=1000
+WALK_TIMEOUT_MS=60000
+WALK_MAX_FROM_SPAWN=0
+```
+
+| Variabel | Arti |
+|----------|------|
+| `WALK_MAX_BLOCKS` | Jarak maksimal satu perintah `datang` |
+| `WALK_TIMEOUT_MS` | Berhenti kalau nyangkut selama ini |
+| `WALK_MAX_FROM_SPAWN` | Leash dari titik spawn. `0` = tanpa batas |
+
+---
+
+## Cara Menjalankan
+
+### Uji coba langsung
+
+```sh
+npm start
+```
+
+### Mode pengembangan (tanpa build)
+
+```sh
+npm run dev
+```
+
+### Yang terjadi saat start
+
+1. `.env` dibaca. Kalau ada nilai salah, bot berhenti dan menampilkan **semua**
+   kesalahan sekaligus (bukan satu per satu).
+2. Skin PNG dibaca dan diubah menjadi RGBA mentah.
+3. Bot melakukan handshake HTTP ke `/v1/join`, memverifikasi
+   `NETHERNET_SERVER_KEY`.
+4. Spawn ke dunia. Log menulis:
+   ```
+   [CONNECT] Logged in and spawned into the world as Verity
+   ```
+5. Sapaan `[TEST BOT]` dikirim (kalau `GREETING=true`).
+6. Anti-idle mulai berjalan.
+
+### Konsol lokal
+
+Setelah `npm start`, tersedia prompt `>`:
+
+| Perintah | Fungsi |
+|----------|--------|
+| `status` | Status server/koneksi/bot |
+| `move` | Mulai gerak deterministik |
+| `stop` | Hentikan gerak |
+| `look [derajat]` | Putar badan (default 30°) |
+| `jump` | Lompat sekali |
+| `say <pesan>` | Kirim pesan ke chat server |
+| `reconnect` | Paksa reconnect |
+| `quit` | Putus dan keluar |
+
+### Menghentikan
+
+- Ketik `quit`, **atau**
+- `Ctrl+C` (SIGINT) — keluar rapi dengan kode 0.
+
+> **Penting:** setelah berhenti, tunggu sampai server mencatat sesi bot hilang
+> **sebelum** menyalakan bot lagi. Kalau tidak, kamu akan kena
+> `server_id_conflict` (lihat [Troubleshooting](#bot-tidak-masuk-tanpa-error-server_id_conflict)).
+
+---
+
+## Jalan Otomatis Saat Boot (systemd)
+
+### 1. Unit file
+
+Buat `/etc/systemd/system/mcbot.service`:
+
+```ini
+[Unit]
+Description=Minecraft Bedrock Test Bot (NetherNet)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=web_server
+WorkingDirectory=/home/web_server/bot minecraft
+StandardInput=null
+Environment=UV_THREADPOOL_SIZE=2
+ExecStart=/home/web_server/.nvm/versions/node/v26.13.0/bin/node \
+  --max-old-space-size=64 --max-semi-space-size=2 dist/index.js
+Restart=always
+RestartSec=10
+MemoryMax=250M
+MemoryHigh=200M
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Sesuaikan `User`, `WorkingDirectory`, dan path `node` dengan mesin kamu.
+
+### 2. Aktifkan
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now mcbot.service
+```
+
+### 3. Perintah harian
+
+```sh
+# status + berapa kali restart
+systemctl status mcbot.service
+
+# log langsung
+sudo journalctl -u mcbot.service -f
+
+# log 1 jam terakhir, hanya baris penting
+sudo journalctl -u mcbot.service --since "1 hour ago" | grep -E "spawn|kick|ERROR"
+
+# restart
+sudo systemctl restart mcbot.service
+
+# stop / start
+sudo systemctl stop mcbot.service
+sudo systemctl start mcbot.service
+
+# matikan autostart saat boot (service tetap bisa dijalankan manual)
+sudo systemctl disable mcbot.service
+```
+
+### 4. Batas sumber daya di unit ini
+
+| Setelan | Arti |
+|---------|------|
+| `--max-old-space-size=64` | Heap V8 maksimal 64 MB |
+| `--max-semi-space-size=2` | GC muda kecil → hemat RAM |
+| `UV_THREADPOOL_SIZE=2` | Thread libuv dibatasi |
+| `MemoryMax=250M` | Batas keras; OOM-kill kalau lewat |
+| `Nice=10`, `IOSchedulingClass=idle` | Bot tidak berebut CPU dengan proses lain |
+
+---
+
+## Perintah di Dalam Game
+
+Semua perintah diketik di chat server dan diawali `!bot`. Bot juga menerima
+bentuk `! bot` (ada spasi), dan nama dengan kode warna `§r` tetap dikenali.
+
+### Halaman 1 — Info
+
+| Perintah | Fungsi |
+|----------|--------|
+| `!bot help` / `!bot bantuan` | Daftar perintah (3 halaman) |
+| `!bot help 2` | Halaman 2 saja |
+| `!bot status` | Status bot |
+| `!bot siapa` / `!bot who` | Siapa yang online |
+| `!bot jam` / `!bot time` | Jam in-game |
+| `!bot uptime` | Berapa lama bot online |
+| `!bot ping` | Latensi |
+| `!bot pos` / `!bot posisi` | Koordinat bot |
+
+### Halaman 2 — Gerak
+
+| Perintah | Fungsi |
+|----------|--------|
+| `!bot move` | Jalan-jalan otomatis |
+| `!bot stop` | Berhenti |
+| `!bot lompat` / `!bot jump` | Lompat sekali |
+| `!bot datang <x> <y> <z>` | Jalan ke koordinat |
+| `!bot pulang` / `!bot home` | Kembali ke titik spawn |
+
+### Halaman 3 — Obrolan & AI
+
+| Perintah | Fungsi |
+|----------|--------|
+| `!bot halo <nama>` / `!bot sapa <nama>` | Menyapa pemain |
+| `!bot tanya <pertanyaan>` / `!bot ask` | Tanya AI |
+| `!bot reset` | Hapus riwayat obrolan AI |
+| `!bot model` | Lihat model aktif |
+| `!bot model next` | Ganti ke model berikutnya |
+| `!bot model <nomor>` | Pilih model berdasarkan nomor |
+
+> Chat server dibatasi **1 pesan per 2 detik**. Karena itu `!bot help`
+> mengirim 3 halaman bertahap (total ± 20 detik) — bukan bug, tapi supaya
+> tidak ada baris yang hilang.
+
+---
+
+## Obrolan AI
+
+### Siapa yang boleh bertanya
+
+Dikendalikan `LLM_ALLOWED_USERS`. Contoh:
+
+```ini
+LLM_ALLOWED_USERS=Cihuyy010,TanzManuel
+```
+
+Hanya dua pemain itu yang bisa memakai `!bot tanya`. Nama dibandingkan tanpa
+peduli huruf besar/kecil dan tanpa kode warna.
+
+Kosongkan nilainya **hanya** kalau kamu memang ingin semua pemain bisa
+memakai AI.
+
+### Kepribadian
+
+System prompt menyuruh model:
+
+- Mengaku sebagai **AI buatan Xych** yang dipasang sebagai bot uji.
+- Menjawab singkat — chat Minecraft sempit.
+- **Tidak pernah** menyebut nama server, alamat, IP, port, hostname, atau nama
+  world.
+- Tidak mengaku manusia.
+
+### Kalau model error
+
+`LLM_MODELS` dibaca berurutan. Model pertama gagal (timeout, 5xx, 429), bot
+otomatis mencoba berikutnya. Kalau semuanya gagal, bot menjawab bahwa AI
+sedang tidak bisa dipakai — bukan diam.
+
+### Mematikan AI
+
+```ini
+LLM_API_KEY=
+```
+
+Perintah kontrol (`status`, `siapa`, `datang`, dst.) tetap berfungsi.
+
+---
+
+## Skin Bot
+
+### Konfigurasi
+
+```ini
+BOT_SKIN_FILE=skins/xych-head.png
+BOT_SKIN_ARM_SIZE=wide   # atau slim
+BOT_SKIN_CAPE=
+```
+
+### Syarat file
+
+- PNG asli, **RGBA/RGB**, ukuran **64×64** (skin modern) atau **64×32** (lama).
+- PNG *indexed* atau *grayscale* ditolak → bot memakai skin default dan
+  menulis peringatan di log.
+- Kalau path tidak ada, bot tetap jalan dengan skin default.
+
+### Hal teknis yang penting
+
+Field `SkinData` di protokol Bedrock berisi **byte RGBA mentah**, **bukan**
+isi file PNG. Skin default vanilla panjangnya 262144 byte (256×256×4).
+
+Karena itu bot:
+
+1. Membaca PNG dengan `zlib` bawaan Node (tanpa `sharp`/`canvas` yang berat).
+2. Meng-unfilter scanline, mengubah ke RGBA.
+3. Mengirim base64 deret RGBAnya.
+
+Kalau `SkinData` diisi byte PNG, server **menutup koneksi tanpa pesan** —
+gejala yang dulu sangat membingungkan.
+
+Field lain yang wajib untuk skin klasik:
+
+```
+PersonaSkin: false
+PersonaPieces: []
+PieceTintColors: []
+SkinResourcePatch: geometry.humanoid.custom
+```
+
+### Bentuk "kepala melayang"
+
+`skins/xych-head.png` hanya berisi bagian kepala; bagian badan transparan.
+Hasil di game: yang terlihat hanya kepala, seperti kepala melayang.
+
+### Biaya RAM
+
+Skin disimpan sekali di memori (≤ 256 KB) dan tidak dibaca ulang per
+koneksi. Tidak berpengaruh berarti pada RAM.
+
+---
+
+## Gerak ke Koordinat
+
+### Perintah
+
+```
+!bot pos                     -> lihat posisi bot
+!bot datang 8 124 3          -> jalan ke x=8 y=124 z=3
+!bot pulang                  -> balik ke titik spawn
+!bot lompat                  -> lompat di tempat
+!bot stop                    -> berhenti
+```
+
+### Bot tidak bisa teleport
+
+Bot **berjalan** (paket `move_player` per tick). Jarak 100 blok butuh waktu.
+Kalau kamu berdiri di tempat tinggi, target Y yang jauh di atas akan membuat
+bot tertahan di bawah — bot tidak bisa memanjat.
+
+### Tiga lapis batas
+
+1. **Jarak per perintah** — `WALK_MAX_BLOCKS` (default 1000).
+2. **Leash dari spawn** — `WALK_MAX_FROM_SPAWN` (`0` = tanpa batas).
+3. **Batas waktu** — `WALK_TIMEOUT_MS`, supaya bot yang nyangkut berhenti
+   sendiri.
+
+Penolakan selalu dijawab dengan alasan, contoh:
+
+```
+[TEST BOT] Tidak bisa: jarak 141409 blok, maksimal 1000
+```
+
+### Hindari rintangan
+
+Kalau tidak maju selama beberapa tick, bot:
+
+- berbelok 55° sementara (detour),
+- ikut melompat sekali,
+- lalu kembali menuju target.
+
+Ini bukan pathfinding penuh; cukup untuk melewati pohon atau pagar rendah.
+
+---
+
+## Hemat RAM (1 Core / 1,6 GB)
+
+Ukuran nyata saat berjalan:
+
+| Komponen | Perkiraan |
+|----------|-----------|
+| Proses Node (RSS total) | **131–144 MB** |
+| Heap V8 | < 64 MB |
+| Swap terpakai | 0 |
+| Thread | 9 |
+
+Yang membuatnya ringan:
+
+1. **`.env` dibaca parser tulis-sendiri** — `zod` dibuang.
+2. **`VIEW_DISTANCE=5`** (atau `0`) — chunk yang disimpan sedikit.
+3. **`AUTO_MOVE=false`** — tidak ada paket gerak tiap tick saat menganggur.
+4. **`prismarine-auth` dan `jsp-raknet` dimuat lambat** — hanya kalau memang
+   dibutuhkan, jadi tidak ikut menahan memori.
+5. **Skin dibaca tanpa library gambar** — `zlib` bawaan Node.
+6. **`TICK_MS=125`** — cukup halus, tapi CPU tetap rendah.
+7. **Batas systemd** `MemoryMax=250M` sebagai jaring pengaman.
+
+### Mengukur sendiri
+
+```sh
+# RSS, swap, thread proses bot
+systemctl show mcbot.service -p MainPID --value \
+  | xargs -I{} ps -o pid,rss,vsz,nlwp,cmd -p {}
+
+# dalam MB
+systemctl show mcbot.service -p MainPID --value \
+  | xargs -I{} ps -o rss= -p {} \
+  | awk '{ printf "RSS: %.0f MB\n", $1/1024 }'
+```
+
+---
+
+## Identitas & Privasi
+
+### Bot selalu mengaku bot
+
+Sapaan dan balasan AI selalu menyebut `[TEST BOT]` dan **AI buatan Xych**.
+Bot tidak berpura-pura menjadi pemain manusia.
+
+### Yang tidak pernah dibocorkan
+
+- Nama server, alamat, IP, port, hostname, nama world.
+- Isi chat pemain lain.
+- Token Microsoft/Xbox dan API key.
+- Koordinat tepat spawn kalau itu bisa dipakai untuk melacak server.
+
+### Cara melindunginya
+
+1. **System prompt** melarang menyebut nama server, alamat, IP, port, dan
+   hostname, serta menyuruh bot mengaku sebagai **AI buatan Xych** dan bot uji.
+2. **Penyaring keluaran** (`scrubServerDetails()`) membuang host, IP, port, dan
+   domain apa pun dari jawaban AI **sebelum** dikirim ke chat. Ini tidak
+   bergantung pada model menaati aturan — kalau model tetap bocor, teksnya
+   diganti `[disembunyikan]`. Kalau seluruh jawaban ternyata hanya berisi
+   detail server, bot menjawab:
+   `Itu detail server, aku tidak boleh membagikannya.`
+3. **Konteks ke AI minimal** — hanya jam in-game, jumlah pemain, dan posisi
+   bot. Alamat server tidak pernah masuk prompt.
+4. **`.env` tidak di-commit**, dan cache token login di-ignore git.
+
+### Data yang dikirim ke 9router
+
+Saat `!bot tanya`, yang dikirim hanya:
+
+- teks pertanyaan,
+- potongan riwayat obrolan bot (`LLM_MAX_HISTORY`),
+- konteks ringkas: jam in-game, jumlah pemain, posisi bot.
+
+Alamat server **tidak** ikut.
+
+### Memeriksa sendiri
+
+```sh
+# pastikan .env tidak pernah masuk git
+git check-ignore -v .env
+
+# cari kebocoran host/port di kode
+grep -rn "progamer\|19132\|139\.99" src/ || echo "bersih"
+```
+
+---
 
 ## Troubleshooting
 
-| Problem | Fix |
-|---------|-----|
-| `No data available` / `Unsupported version` | Your server version is newer than the library supports. Run `npm.cmd update bedrock-protocol`. |
-| `Connect timed out` / `Unable to connect` | Server is offline, wrong host/port, or UDP blocked (Bedrock uses UDP `19132` default). |
-| Native build errors with `raknet-native` | Set `raknetBackend: 'jsp-raknet'` in `src/bot.ts` (pure-JS RakNet fallback). |
-| Windows Firewall blocks UDP | Allow inbound UDP on `19132` (or your server's port) so the server can reach you. |
-| Authentication fails / needs sign-in | Complete the Microsoft device-code flow printed on startup (used for online-mode servers). |
-| `BEDROCK_OFFLINE` mismatch | Offline bots only work on servers with Online Mode OFF. |
-| Bot connects but immediately gets kicked | Server uses a newer unsupported protocol, or your account lacks permission. Check the disconnect reason in logs. |
+### `Untrusted Nethernet server key sha256:...`
 
-## Server permission requirements
+Kunci server di `.env` tidak cocok dengan yang dikirim server.
 
-- The **server must be configured for "Online Mode" appropriately**: offline bots
-  (Xbox auth disabled) are only accepted when the server allows them.
-- Bedrock UDP port (default `19132`, here `12753`) must be reachable.
-- Only test a server **you own** or have **explicit permission** to test.
+1. Lihat fingerprint di log.
+2. Cocokkan dengan server yang benar:
+   ```sh
+   curl -s http://<host>:<port>/v1/join
+   ```
+3. Kalau **cocok**, tempel ke `NETHERNET_SERVER_KEY`.
+4. Kalau **tidak cocok**, jangan tempel. DNS kamu mungkin sedang mengarah ke
+   server lain (limbo/proxy). Tunggu sampai kembali ke IP yang benar, lalu
+   cek ulang.
 
-## Known protocol limitations
+### `fetch failed` / `Connection error: fetch failed`
 
-- `bedrock-protocol` supports up to **1.26.40** (protocol `2168`) with the
-  installed version. Newer Bedrock releases beyond that will need a library
-  update.
-- Movement is implemented with the standard `move_player` packets, which the
-  server uses to update position/rotation. Some servers may also expect
-  `player_auth_input` for strict anti-cheat checks; this test bot does not
-  implement player input spoofing (and intentionally does not try to fool
-  anti-cheat).
+Bot tidak bisa membuka `/v1/join`.
+
+| Penyebab | Cek |
+|----------|-----|
+| Port salah | `curl -s http://host:port/v1/join` harus 200 |
+| Port hanya IPv4 | Coba `curl -4` |
+| Host beda dari port signalling | Set `NETHERNET_SIGNALLING_URL` |
+| Server mati | Cek dari sisi server |
+
+### `Bot tidak masuk, tanpa error` (`server_id_conflict`)
+
+Server masih menganggap sesi bot lama hidup. Ini **bukan** bug bot.
+
+```sh
+# 1. Hentikan service
+sudo systemctl stop mcbot.service
+
+# 2. Pastikan tidak ada proses tertinggal
+pgrep -af "dist/index.js" || echo "bersih"
+
+# 3. Tunggu sampai server bilang players: 0
+watch -n 5 'curl -s http://<host>:<port>/v1/join'
+
+# 4. Setelah players: 0, nyalakan lagi
+sudo systemctl start mcbot.service
+```
+
+**Jangan** restart berulang-ulang: setiap percobaan meninggalkan sesi hantu
+baru. Kalau nama tetap bentrok, ganti `BOT_USERNAME` sekali.
+
+### Kick dengan alasan kosong
+
+Server mengirim `reason` **dan** `message`; sebagian server hanya mengisi
+salah satunya. Versi ini mencatat keduanya:
+
+```
+[WARN] Kicked: reason=... message=...
+```
+
+Kalau masih kosong, naikkan `LOG_LEVEL=DEBUG`.
+
+### Chat terkirim tapi bot tidak menyahut perintah
+
+- Cek `LLM_ALLOWED_USERS` — hanya nama yang terdaftar boleh memakai AI.
+- Nama pemain di server kadang berisi kode warna `§r`. Versi ini sudah
+  membersihkannya (`cleanName()`), tapi kalau kamu memakai build lama, update.
+- Coba `! bot help` (dengan spasi) untuk memastikan parser jalan.
+
+### `!bot datang` menjawab `bot belum siap`
+
+Artinya perintah diterima **sebelum** bot selesai spawn. Tunggu sampai log
+menulis `spawned`, lalu ulangi. Kalau keadaan ini terus terjadi, pastikan
+build sudah terbaru:
+
+```sh
+npm run build
+sudo systemctl restart mcbot.service
+```
+
+### Skin tidak muncul / bot langsung tertutup
+
+- PNG harus RGB/RGBA, 64×64 atau 64×32.
+- `SkinData` harus RGBA mentah, bukan byte PNG (lihat [Skin Bot](#skin-bot)).
+- Cek log: `Memakai skin 64x64 dari ...` atau peringatan penolakan.
+
+### `No data available` / `Unsupported version`
+
+Server lebih baru dari data protokol di library.
+
+```sh
+npm update bedrock-protocol
+npm run build
+```
+
+### Tambalan hilang setelah `npm install`
+
+Empat berkas ini perlu ditambal setelah install ulang:
+
+| Berkas | Alasan |
+|--------|--------|
+| `bedrock-protocol/src/createClient.js` | `viewDistance` diteruskan ke klien |
+| `bedrock-protocol/src/client/auth.js` | `prismarine-auth` dimuat lambat |
+| `bedrock-protocol/src/rakWorker.js` | `jsp-raknet` dimuat lambat |
+| `nethernet/src/signalling/sdpIdentity.js` | `cpk` memakai base64-DER |
+
+Detail lengkap ada di `DOCS.md`. Kalau bot tiba-tiba boros RAM atau gagal
+login setelah `npm install`, ini penyebab pertamanya.
+
+### Bot kena `MemoryMax` (OOM)
+
+1. Turunkan `VIEW_DISTANCE` ke `0`.
+2. Pastikan `AUTO_MOVE=false`.
+3. Naikkan `TICK_MS` ke `250`.
+4. Baru setelah itu naikkan `MemoryMax`.
+
+### Help terpotong
+
+Bukan bug: chat dibatasi 1 pesan / 2 detik. Bot mengantre dan mengirim ulang
+baris yang ditolak, jadi `!bot help` memakan ± 20 detik.
 
 ---
 
-**Package versions (verified):** see `package.json` and the `npm ls` output.
-The exact installed versions are reported at the end of the setup/verification
-run.
+## Cara Push ke GitHub
 
-## Test checklist
+Repo tujuan: `github.com/magang2026-pixel/xixixi`.
 
-Use this checklist to verify the bot works against your test server.
+### 1. Pastikan tidak ada rahasia yang ikut
 
-1. **Application starts** — `npm.cmd start` prints the start banner.
-2. **Configuration validation works** — an invalid `BEDROCK_PORT` (e.g. non-numeric)
-   produces a descriptive error and non-zero exit.
-3. **Server DNS resolution works** — log shows `Resolved <host> -> <ip>:<port>`.
-4. **Connection succeeds** — server advertises on the Bedrock ping.
-5. **Login/authentication succeeds** — for online mode, complete the Microsoft
-   device-code flow; for offline mode the server must allow it.
-6. **Join game succeeds** — `Logged in and spawned into the world` is logged.
-7. **Chat packets can be received** — server chat appears as `[Chat] <name> msg`.
-8. **Movement state starts** — `move` prints `Phase -> WALKING`.
-9. **Stop movement works** — `stop` prints `Movement stopped`.
-10. **Reconnect works** — unplugging/stopping the server triggers exponential
-    backoff retries and stops after `RECONNECT_MAX_ATTEMPTS`.
-11. **Graceful shutdown works** — `quit` logs `Bot shutdown complete` and exits 0.
-12. **No process remains after shutdown** — verify with Task Manager / `tasklist`
-    that no `node.exe` from this bot is left running.
+```sh
+git status --short
+git check-ignore -v .env            # harus: .env
+git check-ignore -v node_modules/   # harus: node_modules/
+cat .gitignore
+```
+
+`.gitignore` wajib memuat minimal:
+
+```gitignore
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+logs/
+.minecraft/
+cache/
+*.pem
+*.key
+```
+
+### 2. Rapikan folder ke dalam satu direktori
+
+Kalau repo kamu sudah punya file lain di root-nya, letakkan bot di satu
+folder sendiri, misalnya `bot-minecraft/`, supaya rapi:
+
+```sh
+# dari root repo hasil clone
+git clone https://github.com/magang2026-pixel/xixixi.git repo
+mkdir -p repo/bot-minecraft
+rsync -a --exclude node_modules --exclude dist --exclude .git \
+  "/home/web_server/bot minecraft/" repo/bot-minecraft/
+```
+
+### 3. Commit
+
+```sh
+cd repo
+git add bot-minecraft
+git commit -m "Tambah bot uji Bedrock (NetherNet, AI, skin, gerak koordinat)"
+git branch -M main
+```
+
+### 4. Push
+
+```sh
+# HTTPS (butuh Personal Access Token, bukan password)
+git push -u origin main
+
+# atau SSH
+git remote set-url origin git@github.com:magang2026-pixel/xixixi.git
+git push -u origin main
+```
+
+### 5. Kalau ditolak `non-fast-forward`
+
+```sh
+git pull --rebase origin main
+git push -u origin main
+```
+
+### 6. Kalau tidak sengaja meng-commit `.env`
+
+```sh
+# hapus dari index, file lokal tetap ada
+git rm --cached .env
+git commit -m "Hapus .env dari repo"
+
+# JIKA sudah terlanjur ter-push: ganti semua kunci
+# (API key 9router + NETHERNET_SERVER_KEY) lalu bersihkan riwayat
+```
+
+Mengganti kunci **wajib** kalau `.env` pernah masuk ke remote — riwayat git
+masih menyimpannya.
 
 ---
 
-**Security note (`npm audit`):** `npm install` reports vulnerabilities in
-*transitive build/auth dependencies* pulled in by `bedrock-protocol`, namely
-`cmake-js` → `axios`/`tar` (used to compile the `raknet-native` native binary)
-and `@azure/msal-node` → `uuid` (used by Microsoft/Xbox login). These are not in
-this project's code. The suggested `npm audit fix --force` would downgrade
-`bedrock-protocol` to `3.5.1` (breaking 1.26 support), so it is **not**
-recommended. Review the advisories and pin a patched transitive dependency only
-if your deployment requires it.
+## Checklist Verifikasi
+
+Uji berurutan setelah instalasi:
+
+1. **Start** — log menampilkan banner start, tidak ada error konfigurasi.
+2. **Konfigurasi salah ditolak** — isi `BEDROCK_PORT=abc`, bot stop dengan
+   pesan jelas dan exit ≠ 0.
+3. **Key verifikasi** — salah key → pesan `Untrusted Nethernet server key`.
+4. **Spawn** — `Logged in and spawned into the world as <nama>`.
+5. **Sapaan** — `[TEST BOT]` muncul sekali di chat.
+6. **Chat masuk** — pesan pemain tampil sebagai `[Chat] <nama> pesan`.
+7. **`!bot siapa`** — daftar pemain online benar.
+8. **`!bot pos`** — koordinat wajar.
+9. **`!bot datang`** — bot benar-benar bergerak ke target.
+10. **`!bot pulang`** — bot kembali ke titik spawn.
+11. **Batas jarak** — target 99.999 blok ditolak dengan alasan.
+12. **AI** — `!bot tanya halo` dijawab; `!bot model` menampilkan model aktif.
+13. **Whitelist AI** — pemain di luar `LLM_ALLOWED_USERS` tidak dilayani.
+14. **Anti-idle** — diam 5 menit tidak di-kick.
+15. **Reconnect** — matikan server → bot retry backoff → nyalakan → masuk lagi.
+16. **Keluar rapi** — `quit` menulis shutdown selesai, exit 0, tidak ada proses
+    tersisa (`pgrep -af dist/index.js`).
+17. **Privasi** — pancing bot menyebut alamat server; harus menolak.
+18. **RAM** — RSS di bawah 200 MB setelah 30 menit.
+
+---
+
+## Lisensi & Kredit
+
+Proyek privat untuk keperluan uji. Lihat `package.json` (`"private": true`).
+
+**Dibuat oleh AryaRZ (Xych).**
+
+Dokumentasi operasional yang lebih dalam (riwayat bug, temuan protokol,
+perhitungan RAM, catatan world & port) ada di [`DOCS.md`](DOCS.md) dan
+[`docs/SERVER-NOTE.md`](docs/SERVER-NOTE.md).
