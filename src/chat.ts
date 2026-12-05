@@ -4,7 +4,7 @@ import { info, warn, debug } from './logger'
 
 export interface ChatHook {
   onServerMessage: (source: string, message: string) => void
-  onBotCommand: (command: string, args: string[]) => void
+  onBotCommand: (command: string, args: string[], source: string) => void
 }
 
 export interface ChatOptions {
@@ -30,6 +30,15 @@ export interface ServerTextPacket {
  *   !bot move
  * The bot only responds to these explicit commands.
  */
+
+/**
+ * Removes Bedrock formatting codes (e.g. the "§r" suffix BDS adds to player
+ * names) and trims whitespace.
+ */
+export function cleanName (raw: string): string {
+  return String(raw ?? '').replace(/§./g, '').trim()
+}
+
 export class ChatController {
   private client: Client | null = null
   private hooks: ChatHook
@@ -52,16 +61,24 @@ export class ChatController {
 
   private handleText(packet: ServerTextPacket): void {
     const type = packet.type ?? 'raw'
-    const source = packet.source_name ?? ''
+    // BDS appends formatting codes to player names (e.g. "Cihuyy010§r"). They
+    // must be stripped before the name is compared against allowed users,
+    // otherwise an operator looks like a stranger and is denied control
+    // commands.
+    const source = cleanName(packet.source_name ?? '')
     const message = packet.message ?? ''
 
     if (type === 'chat' && source && message) {
       this.hooks.onServerMessage(source, message)
 
-      if (message.startsWith('!bot ')) {
-        const [cmd, ...args] = message.slice(5).trim().split(/\s+/)
-        debug(`Received bot command "${cmd}" from ${source}`)
-        this.hooks.onBotCommand(cmd, args)
+      // Accept "!bot help" and tolerate "! bot help" from a slipped space.
+      const match = /^!\s*bot\s+(.*)$/i.exec(message)
+      if (match) {
+        const [cmd, ...args] = match[1].trim().split(/\s+/)
+        if (cmd) {
+          debug(`Received bot command "${cmd}" from ${source}`)
+          this.hooks.onBotCommand(cmd, args, source)
+        }
       }
     } else if (type === 'system' && message) {
       info(`[System] ${message}`)
@@ -80,16 +97,18 @@ export class ChatController {
       return false
     }
     this.lastSent = now
+    // 1.26.60 renamed the text packet fields; the full envelope (xuid,
+    // platform_chat_id, has_filtered_message) must be present even when empty,
+    // otherwise the server closes the connection without a reason.
     this.client.queue('text', {
       needs_translation: false,
-      category: 'message_only',
+      category: 'authored',
       type: 'chat',
       source_name: '',
       message,
       xuid: '',
       platform_chat_id: '',
       has_filtered_message: false,
-      filtered_message: undefined,
     })
     return true
   }

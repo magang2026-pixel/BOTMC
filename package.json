@@ -1,5 +1,5 @@
 {
-  "name": "minecraft-bedrock-test-bot",
+  "name": "xychbot",
   "version": "1.0.0",
   "description": "A clearly-identified TEST bot for Minecraft Bedrock Edition servers the owner has permission to test. For protocol/world-interaction testing only.",
   "private": true,
@@ -11,19 +11,21 @@
     "dev": "ts-node src/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check": "node --check dist/index.js && node --check dist/bot.js && node --check dist/movement.js && node --check dist/chat.js && node --check dist/config.js && node --check dist/logger.js && node --check dist/types.js",
-    "prebuild": "npm.cmd run typecheck"
+    "prebuild": "npm run typecheck"
   },
   "engines": {
     "node": ">=16.0.0"
   },
   "dependencies": {
-    "bedrock-protocol": "^3.58.3",
-    "dotenv": "^17.0.0",
-    "zod": "^4.0.0"
+    "bedrock-protocol": "github:PrismarineJS/bedrock-protocol#feat/nethernet-http",
+    "dotenv": "^17.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "nethernet": "github:PrismarineJS/node-nethernet#feat/http-signalling"
   }
 }
